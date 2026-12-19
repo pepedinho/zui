@@ -34,11 +34,8 @@ pub fn build(b: *std.Build) void {
     const run_demo_cmd = b.addRunArtifact(demo_exe);
     run_demo_cmd.step.dependOn(&install_demo.step);
 
-    if (b.args) |args| {
-        run_demo_cmd.addArgs(args);
-    }
+    run_demo_cmd.addPassthruArgs();
 
     const run_demo_step = b.step("run-demo", "Run the demo example");
     run_demo_step.dependOn(&run_demo_cmd.step);
 }
-
