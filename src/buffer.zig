@@ -13,7 +13,7 @@ pub const Cell = struct {
     /// The string content of the cell. Usually a single character,
     /// but stored as a slice to support multi-byte UTF-8 graphemes.
     /// Default is a single space.
-    symbol_buf: [15]u8 = [_]u8{' '} ++ [_]u8{0} ** 14,
+    symbol_buf: [15]u8 = @splat(' '),
     symbol_len: u8 = 1,
 
     /// The visual style (colors and modifiers) applied to this cell.
