@@ -37,6 +37,11 @@ pub const Layout = layout.Layout;
 pub const Constraint = layout.Constraint;
 pub const terminal = terminal_mod;
 
+pub const keyboard = struct {
+    pub const event = @import("keyboard/events.zig");
+    pub const Input = @import("keyboard/parsing.zig").Input;
+};
+
 test {
     std.testing.refAllDecls(@This());
 }
