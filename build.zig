@@ -26,6 +26,7 @@ pub fn build(b: *std.Build) void {
                 .root_source_file = b.path(m.path),
                 .target = target,
                 .optimize = optimize,
+                .link_libc = std.mem.eql(u8, m.name, "keyboard"),
             }),
         });
         const run_t = b.addRunArtifact(t);
