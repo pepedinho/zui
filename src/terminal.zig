@@ -4,6 +4,7 @@
 //! Users interact with this module to run the rendering loop.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const buffer = @import("buffer.zig");
 const Buffer = buffer.Buffer;
 const Cell = buffer.Cell;
@@ -38,6 +39,46 @@ pub const Frame = struct {
     }
 };
 
+pub fn detectTerminalSize(fd: std.posix.fd_t) !Size {
+    var ws: std.posix.winsize = .{ .row = 0, .col = 0, .xpixel = 0, .ypixel = 0 };
+
+    switch (builtin.os.tag) {
+        .macos, .ios, .tvos, .watchos, .visionos => {
+            if (std.c.ioctl(fd, std.c.T.IOCGWINSZ, &ws) != 0) return error.TermSize;
+        },
+        .linux => {
+            const rc = std.os.linux.ioctl(fd, std.os.linux.T.IOCGWINSZ, @intFromPtr(&ws));
+            if (std.os.linux.E.init(@as(usize, @intCast(rc))) != .SUCCESS) return error.TermSize;
+        },
+        else => return error.Unsupported,
+    }
+
+    if (ws.col == 0 or ws.row == 0) return error.TermSize;
+    return .{ .width = ws.col, .height = ws.row };
+}
+
+pub const Size = struct {
+    width: u16,
+    height: u16,
+
+    pub fn init(x: u16, y: u16) Size {
+        return .{ .width = x, .height = y };
+    }
+};
+
+pub const TerminalOption = struct {
+    dimension: union(enum) {
+        auto,
+        custom: Size,
+    } = .auto,
+    /// Enter in alternate screen (default false).
+    alternate: bool = true,
+    /// Hide cursor (default true).
+    hide_cursor: bool = true,
+    /// Clear screen (default true).
+    clear: bool = true,
+};
+
 pub const Terminal = struct {
     const Self = @This();
 
@@ -55,20 +96,27 @@ pub const Terminal = struct {
 
     /// Standard output writer for ANSI codes.
     writer: *std.Io.Writer,
+    hide_cursor: bool = true,
 
     /// Initializes the terminal backend and buffers.
-    pub fn init(allocator: std.mem.Allocator, writer: *std.Io.Writer, width: u16, height: u16) !Self {
-        const term = Self{
+    pub fn init(allocator: std.mem.Allocator, writer: *std.Io.Writer, options: TerminalOption) !Self {
+        const size = if (options.dimension == .auto)
+            try detectTerminalSize(std.posix.STDOUT_FILENO)
+        else
+            options.dimension.custom;
+        var term = Self{
             .allocator = allocator,
             .frame_arena = std.heap.ArenaAllocator.init(allocator),
-            .current_buffer = try Buffer.init(allocator, width, height),
-            .next_buffer = try Buffer.init(allocator, width, height),
+            .current_buffer = try Buffer.init(allocator, size.width, size.height),
+            .next_buffer = try Buffer.init(allocator, size.width, size.height),
             .writer = writer,
         };
 
-        try ansi.writeEnterAlternateScreen(term.writer);
-        try ansi.writeHideCursor(term.writer);
-        try ansi.writeClearScreen(term.writer);
+        if (options.alternate) try ansi.writeEnterAlternateScreen(term.writer);
+        if (options.hide_cursor) {
+            try ansi.writeHideCursor(term.writer);
+        } else term.hide_cursor = false;
+        if (options.clear) try ansi.writeClearScreen(term.writer);
 
         return term;
     }
@@ -139,11 +187,11 @@ pub const Terminal = struct {
             }
         }
 
-        if (cursor) |pos| {
+        if (self.hide_cursor) {
+            try ansi.writeHideCursor(self.writer);
+        } else if (cursor) |pos| {
             try ansi.writeMoveCursor(self.writer, pos.x, pos.y);
             try ansi.writeShowCursor(self.writer);
-        } else {
-            try ansi.writeHideCursor(self.writer);
         }
 
         try self.writer.flush();

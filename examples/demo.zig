@@ -89,6 +89,10 @@ fn render(app: *App, frame: *zui.terminal.Frame) void {
         const y = buffer_area.y + @as(u16, @intCast(i));
         const end = @min(line.len, buffer_area.width);
         frame.buffer.setString(buffer_area.x, y, line[0..end], .{});
+        const col = std.unicode.utf8CountCodepoints(line) catch line.len;
+        const cursor_x = buffer_area.x + @min(@as(u16, @intCast(col)), buffer_area.width -| 1);
+        const cursor_y = buffer_area.y + @as(u16, @intCast(i));
+        frame.setCursor(cursor_x, cursor_y);
     }
 }
 
@@ -98,7 +102,9 @@ pub fn main(init: std.process.Init) !void {
     var stdout_writer = std.Io.File.stdout().writer(init.io, &stoudt_buf);
     const stdout = &stdout_writer.interface;
 
-    var term = try zui.terminal.Terminal.init(gpa, stdout, 100, 60);
+    var term: zui.terminal.Terminal = try .init(gpa, stdout, .{
+        .hide_cursor = false,
+    });
     defer term.deinit();
 
     var input = try zui.keyboard.Input.enable();
