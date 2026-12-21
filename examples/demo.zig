@@ -2,11 +2,53 @@ const std = @import("std");
 const zui = @import("zui");
 
 const App = struct {
-    counter: usize = 0,
+    running: bool = true,
+    text: std.ArrayList(u8) = .empty,
+
+    fn deinit(self: *App, allocator: std.mem.Allocator) void {
+        self.text.deinit(allocator);
+    }
+
+    fn handleEvent(self: *App, allocator: std.mem.Allocator, event: zui.keyboard.event.Event) void {
+        switch (event) {
+            .key => |k| self.handleKey(allocator, k),
+        }
+    }
+
+    fn handleKey(self: *App, allocator: std.mem.Allocator, k: zui.keyboard.event.Key) void {
+        if (k.mods.ctrl) {
+            switch (k.code) {
+                .char => |c| switch (c) {
+                    'c', 'q' => self.running = false,
+                    else => {},
+                },
+                else => {},
+            }
+            return;
+        }
+
+        switch (k.code) {
+            .char => |cp| {
+                var buf: [4]u8 = undefined;
+                const len = std.unicode.utf8Encode(cp, &buf) catch return;
+                self.text.appendSlice(allocator, buf[0..len]) catch {};
+            },
+            .enter => self.text.append(allocator, '\n') catch {},
+            .backspace => self.popChar(),
+            .escape => self.running = false,
+            else => {},
+        }
+    }
+
+    fn popChar(self: *App) void {
+        if (self.text.items.len == 0) return;
+        var i: usize = self.text.items.len - 1;
+        while (i > 0 and (self.text.items[i] & 0b1100_0000) == 0b1000_0000) : (i += 1) {}
+        self.text.shrinkRetainingCapacity(i);
+    }
 };
 
 fn render(app: *App, frame: *zui.terminal.Frame) void {
-    _ = app;
     const screen = frame.size();
 
     const horizontal_chunks = zui.Layout.init(&.{
@@ -19,13 +61,19 @@ fn render(app: *App, frame: *zui.terminal.Frame) void {
     const number_area = horizontal_chunks[0];
     const buffer_area = horizontal_chunks[1];
 
-    const tab = frame.allocator.alloc([]u8, screen.height) catch return;
+    var lines: std.ArrayList([]const u8) = .empty;
+    var start: usize = 0;
+    for (app.text.items, 0..) |c, i| {
+        if (c == '\n') {
+            lines.append(frame.allocator, app.text.items[start..i]) catch return;
+            start = i + 1;
+        }
+    }
+    lines.append(frame.allocator, app.text.items[start..]) catch return;
 
-    var initialized: usize = 0;
-
-    for (tab) |*case| {
-        case.* = frame.allocator.print("{d}", .{initialized + 1}) catch return;
-        initialized += 1;
+    const tab = frame.allocator.alloc([]u8, @max(lines.items.len, 1)) catch return;
+    for (tab, 0..) |*cell, i| {
+        cell.* = frame.allocator.print("{d}", .{i + 1}) catch return;
     }
 
     const numbers: zui.widgets.List = .{
@@ -33,124 +81,16 @@ fn render(app: *App, frame: *zui.terminal.Frame) void {
         .block = .{ .borders = .{ .right = true } },
         .alignement = .Right,
     };
-
-    const buffer: zui.widgets.Paragraph = .{};
-
     numbers.render(number_area, frame.buffer);
-    buffer.render(buffer_area, frame.buffer);
-}
 
-// fn render(app: *App, frame: *zui.terminal.Frame) void {
-//     const screen = frame.size();
-//
-//     const vertical_chunks = zui.layout.Layout.init(&.{
-//         .{ .Length = 3 }, // Header
-//         .{ .Fill = 1 }, // Body (3 columns)
-//         .{ .Length = 3 }, // Footer (Gauge)
-//     })
-//         .dir(.Vertical)
-//         .split(frame.allocator, screen) catch return;
-//
-//     const header_area = vertical_chunks[0];
-//     const body_area = vertical_chunks[1];
-//     const footer_area = vertical_chunks[2];
-//
-//     const horizontal_chunks = zui.layout.Layout.init(&.{
-//         .{ .Percentage = 33 },
-//         .{ .Percentage = 33 },
-//         .{ .Percentage = 33 },
-//     })
-//         .dir(.Horizontal)
-//         .split(frame.allocator, body_area) catch return;
-//
-//     const left_area = horizontal_chunks[0];
-//     const mid_area = horizontal_chunks[1];
-//     const right_area = horizontal_chunks[2];
-//
-//     const menu_items = &[_][]const u8{
-//         "1. File",
-//         "2. Editor",
-//         "3. Git",
-//         "4. Option",
-//         "5. Very long option just to see how is render",
-//     };
-//     var buf: [64]u8 = undefined;
-//     const text = std.fmt.bufPrint(&buf, "[*] Frame: {d}", .{app.counter}) catch "Error";
-//
-//     const list = zui.widgets.List{
-//         .items = menu_items,
-//         .selected_index = app.counter % menu_items.len,
-//         .style = .{ .fg = .Red },
-//         .highlight_style = .{ .fg = .Black, .bg = .Cyan, .add_modifier = .{ .bold = true } },
-//         .block = .{ .borders = .ALL, .style = .{ .fg = .Red } },
-//     };
-//
-//     const header_par = zui.widgets.Paragraph{
-//         .text = "Zui Dashboard",
-//         .alignement = .Center,
-//         .style = .{ .add_modifier = .{ .bold = true } },
-//         .block = .{
-//             .borders = .ALL,
-//             .style = .{ .fg = .Yellow },
-//         },
-//     };
-//
-//     const left_par = zui.widgets.Paragraph{
-//         .text = text,
-//         .style = .{
-//             .fg = .Cyan,
-//             .add_modifier = .{ .bold = true },
-//         },
-//         .block = .{ .borders = .ALL, .style = .{ .fg = .Cyan } },
-//     };
-//
-//     const right_par = zui.widgets.Paragraph{
-//         .text = "Wait 5 secondes...",
-//         .style = .{ .add_modifier = .{ .dim = true } },
-//         .block = .{ .borders = .ALL, .style = .{
-//             .fg = .Green,
-//         } },
-//     };
-//
-//     const progress = @as(f32, @floatFromInt(app.counter % 100)) / 100;
-//     const gauge = zui.widgets.Gauge{
-//         .percent = progress,
-//         .style = .{ .fg = .Yellow },
-//         .block = .{ .borders = .ALL },
-//     };
-//
-//     gauge.render(footer_area, frame.buffer);
-//     list.render(left_area, frame.buffer);
-//     left_par.render(mid_area, frame.buffer);
-//     header_par.render(header_area, frame.buffer);
-//     right_par.render(right_area, frame.buffer);
-//
-//     if (app.counter > 150 and app.counter < 250) {
-//         const popup_area = zui.layout.Rect{
-//             .x = (screen.width - 40) / 2,
-//             .y = (screen.height - 6) / 2,
-//             .width = 40,
-//             .height = 6,
-//         };
-//
-//         const clear = zui.widgets.Clear{};
-//         clear.render(popup_area, frame.buffer);
-//
-//         const popup = zui.widgets.Paragraph{
-//             .lines = &.{
-//                 .{ .spans = &.{.{ .text = "  ALERTE SYSTEME !", .style = .{ .fg = .Red, .add_modifier = .{ .bold = true } } }} },
-//                 .{ .spans = &.{.{ .text = "  Le composant Clear fonctionne.", .style = .{ .fg = .White } }} },
-//             },
-//             .block = .{
-//                 .title = "POPUP",
-//                 .borders = .ALL,
-//                 .style = .{ .fg = .Red },
-//             },
-//         };
-//
-//         popup.render(popup_area, frame.buffer);
-//     }
-// }
+    // Texte (rendu direct ligne par ligne)
+    for (lines.items, 0..) |line, i| {
+        if (i >= buffer_area.height) break;
+        const y = buffer_area.y + @as(u16, @intCast(i));
+        const end = @min(line.len, buffer_area.width);
+        frame.buffer.setString(buffer_area.x, y, line[0..end], .{});
+    }
+}
 
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
@@ -161,10 +101,16 @@ pub fn main(init: std.process.Init) !void {
     var term = try zui.terminal.Terminal.init(gpa, stdout, 100, 60);
     defer term.deinit();
 
-    var app = App{};
+    var input = try zui.keyboard.Input.enable();
+    defer input.disable();
 
-    while (app.counter < 500) : (app.counter += 1) {
+    var app = App{};
+    defer app.deinit(gpa);
+
+    while (app.running) {
         try term.draw(&app, render);
-        try std.Io.sleep(init.io, .fromMilliseconds(10), .real);
+
+        const ev = try input.readEvent();
+        app.handleEvent(gpa, ev);
     }
 }
