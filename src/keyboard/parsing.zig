@@ -145,3 +145,145 @@ fn key(code: KeyCode) Event {
 fn keyMods(code: KeyCode, mods: Mods) Event {
     return .{ .key = .{ .code = code, .mods = mods } };
 }
+
+const testing = std.testing;
+
+const PipeInput = struct {
+    input: Input,
+    fds: [2]std.posix.fd_t,
+
+    fn init(bytes: []const u8) !PipeInput {
+        var fds: [2]std.posix.fd_t = undefined;
+        if (std.c.pipe(&fds) != 0) return error.PipeFailed;
+        errdefer {
+            _ = std.c.close(fds[0]);
+            _ = std.c.close(fds[1]);
+        }
+
+        if (bytes.len > 0) {
+            var written: usize = 0;
+            while (written < bytes.len) {
+                const rc = std.c.write(fds[1], bytes.ptr + written, bytes.len - written);
+                if (rc < 0) return error.WriteFailed;
+                written += @intCast(rc);
+            }
+        }
+
+        return .{ .input = .{ .fd = fds[0], .original = undefined }, .fds = fds };
+    }
+
+    fn deinit(self: *PipeInput) void {
+        _ = std.c.close(self.fds[0]);
+        _ = std.c.close(self.fds[1]);
+    }
+
+    fn read(self: *PipeInput) !Event {
+        return self.input.readEvent();
+    }
+};
+
+fn expectChar(bytes: []const u8, expected: u21) !void {
+    var pi = try PipeInput.init(bytes);
+    defer pi.deinit();
+    const ev = try pi.read();
+    switch (ev) {
+        .key => |k| {
+            try testing.expectEqual(KeyCode.char, std.meta.activeTag(k.code));
+            try testing.expectEqual(expected, k.code.char);
+            try testing.expectEqual(Mods{}, k.mods);
+        },
+    }
+}
+
+fn expectCode(bytes: []const u8, expected: KeyCode) !void {
+    var pi = try PipeInput.init(bytes);
+    defer pi.deinit();
+    const ev = try pi.read();
+    switch (ev) {
+        .key => |k| {
+            try testing.expectEqual(std.meta.activeTag(expected), std.meta.activeTag(k.code));
+            try testing.expectEqual(Mods{}, k.mods);
+        },
+    }
+}
+
+fn expectCtrlChar(byte: u8, expected: u21) !void {
+    const bytes = [_]u8{byte};
+    var pi = try PipeInput.init(&bytes);
+    defer pi.deinit();
+    const ev = try pi.read();
+    switch (ev) {
+        .key => |k| {
+            try testing.expectEqual(@as(u21, expected), k.code.char);
+            try testing.expectEqual(Mods{ .ctrl = true }, k.mods);
+        },
+    }
+}
+
+test "parse ascii printable" {
+    try expectChar("a", 'a');
+    try expectChar("Z", 'Z');
+    try expectChar("7", '7');
+    try expectChar(" ", ' ');
+}
+
+test "parse enter tab backspace" {
+    try expectCode("\r", .enter);
+    try expectCode("\n", .enter);
+    try expectCode("\t", .tab);
+    try expectCode("\x7f", .backspace);
+    try expectCode("\x08", .backspace);
+}
+
+test "parse ctrl keys" {
+    try expectCtrlChar(0x01, 'a');
+    try expectCtrlChar(0x03, 'c');
+    try expectCtrlChar(0x11, 'q');
+    try expectCtrlChar(0x1a, 'z');
+}
+
+test "parse utf8" {
+    try expectChar("é", 0x00E9);
+    try expectChar("€", 0x20AC);
+}
+
+test "parse csi arrows and navigation" {
+    try expectCode("\x1b[A", .up);
+    try expectCode("\x1b[B", .down);
+    try expectCode("\x1b[C", .right);
+    try expectCode("\x1b[D", .left);
+    try expectCode("\x1b[H", .home);
+    try expectCode("\x1b[F", .end);
+    try expectCode("\x1b[3~", .delete);
+    try expectCode("\x1b[5~", .page_up);
+    try expectCode("\x1b[6~", .page_down);
+}
+
+test "parse ss3 arrows and navigation" {
+    try expectCode("\x1bOA", .up);
+    try expectCode("\x1bOB", .down);
+    try expectCode("\x1bOC", .right);
+    try expectCode("\x1bOD", .left);
+    try expectCode("\x1bOH", .home);
+    try expectCode("\x1bOF", .end);
+}
+
+test "parse escape alone" {
+    try expectCode("\x1b", .escape);
+}
+
+test "parse alt key" {
+    var pi = try PipeInput.init("\x1ba");
+    defer pi.deinit();
+    const ev = try pi.read();
+    switch (ev) {
+        .key => |k| {
+            try testing.expectEqual(@as(u21, 'a'), k.code.char);
+            try testing.expectEqual(Mods{ .alt = true }, k.mods);
+        },
+    }
+}
+
+test "parse unknown csi falls back to escape" {
+    try expectCode("\x1b[Z", .escape);
+}

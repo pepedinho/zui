@@ -10,13 +10,30 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    const mod_tests = b.addTest(.{
-        .root_module = zui_mod,
-    });
-    const run_mod_tests = b.addRunArtifact(mod_tests);
-
     const test_step = b.step("test", "Run library tests");
-    test_step.dependOn(&run_mod_tests.step);
+    const modules = [_]struct { name: []const u8, path: []const u8 }{
+        .{ .name = "buffer", .path = "src/buffer.zig" },
+        .{ .name = "layout", .path = "src/layout.zig" },
+        .{ .name = "style", .path = "src/style.zig" },
+        .{ .name = "text", .path = "src/text.zig" },
+        .{ .name = "keyboard", .path = "src/keyboard/parsing.zig" },
+    };
+
+    for (modules) |m| {
+        const t = b.addTest(.{
+            .name = m.name,
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(m.path),
+                .target = target,
+                .optimize = optimize,
+            }),
+        });
+        const run_t = b.addRunArtifact(t);
+
+        const named = b.step(b.fmt("test-{s}", .{m.name}), b.fmt("Run {s} tests", .{m.name}));
+        named.dependOn(&run_t.step);
+        test_step.dependOn(&run_t.step);
+    }
 
     const demo_exe = b.addExecutable(.{
         .name = "demo",

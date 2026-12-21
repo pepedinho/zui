@@ -41,7 +41,3 @@ pub const keyboard = struct {
     pub const event = @import("keyboard/events.zig");
     pub const Input = @import("keyboard/parsing.zig").Input;
 };
-
-test {
-    std.testing.refAllDecls(@This());
-}
